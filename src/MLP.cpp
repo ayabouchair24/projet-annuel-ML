@@ -19,6 +19,8 @@ struct MLP {
     vector<vector<double>> deltas;
 };
 
+
+
 extern "C" {
 
 DLLEXPORT MLP* create_mlp_model(const int32_t* nb_neurones, int32_t npl_length) {
