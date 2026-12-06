@@ -1,0 +1,152 @@
+# Fichier de Nadine Zerguine : serveur de l'API (Flask) qui héberge les modèles pré-entraînés
+# et qui envoie la page web index.html (le client).
+# Le MLP utilise mlp_wrapper.py et images_utils.py (même prétraitement qu'à l'entraînement).
+# Les fonctions du modèle linéaire (Assia), RBF (Aya) reprennent le code de l'ancien application.py de l'équipe.
+import ctypes
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+from flask import Flask, request, jsonify, send_from_directory
+
+BASE = Path(__file__).resolve().parent
+RACINE = BASE.parent
+MODELES = RACINE / "models"
+
+sys.path.insert(0, str(RACINE / "python"))
+import images_utils as iu
+import mlp_wrapper as mw
+from mlp_wrapper import MLP
+
+# ---------- La bibliothèque C++ (on prend la première qui existe) ----------
+CHEMINS = [BASE / "libPA_V2.dll",
+           RACINE / "build" / "libPA_V2.dylib",
+           RACINE / "build" / "libPA_V2.so",
+           RACINE / "build" / "libPA_V2.dll"]
+chemin_lib = None
+for c in CHEMINS:
+    if c.exists():
+        chemin_lib = c
+        break
+if chemin_lib is None:
+    raise FileNotFoundError("libPA_V2 introuvable : compile le projet avec CMake (voir LISEZMOI.md)")
+
+mw.load_library(str(chemin_lib))
+lib = ctypes.CDLL(str(chemin_lib))
+double_ptr = ctypes.POINTER(ctypes.c_double)
+
+# ---------- MLP : chargé une seule fois au démarrage du serveur ----------
+modele_mlp = MLP.load(MODELES / "MLP" / "mlp_tanh.npz")
+
+
+def predire_mlp(image):
+    taille = modele_mlp.meta["taille_image"]
+    x = iu.preprocess_image(image, taille)
+    scores = modele_mlp.predict(x)[0]
+    classes = modele_mlp.meta["classes"]
+    return classes[int(np.argmax(scores))], scores, classes
+
+
+# ---------- Modèle linéaire (repris de application.py) ----------
+lib.create_linear_model.argtypes = [ctypes.c_int32, ctypes.c_int32, ctypes.c_int32]
+lib.create_linear_model.restype = ctypes.c_void_p
+lib.set_weights.argtypes = [ctypes.c_void_p, double_ptr]
+lib.set_weights.restype = None
+lib.predict_scores.argtypes = [ctypes.c_void_p, double_ptr, ctypes.c_int32, double_ptr]
+lib.predict_scores.restype = None
+lib.delete_linear_model.argtypes = [ctypes.c_void_p]
+lib.delete_linear_model.restype = None
+
+
+def predire_lineaire(image):
+    with np.load(MODELES / "modele_lineaire" / "modele_lineaire.npz") as data:
+        poids = np.ascontiguousarray(data["w"], dtype=np.float64)
+        mu = np.asarray(data["mu"], dtype=np.float64)
+        sd = np.asarray(data["sd"], dtype=np.float64)
+        classes = data["classes"].tolist()
+        taille = int(data["size"])
+
+    image = image.convert("RGB").resize((64, 64), Image.Resampling.BOX)
+    x = np.asarray(image, dtype=np.float64)
+    facteur = 64 // taille
+    x = x.reshape(taille, facteur, taille, facteur, 3).mean(axis=(1, 3))
+    x = (x / 255.0).reshape(-1)
+    x = np.ascontiguousarray((x - mu) / sd, dtype=np.float64)
+
+    n_entrees, n_sorties = len(x), len(classes)
+    poids = np.ascontiguousarray(poids.ravel(), dtype=np.float64)
+    modele = lib.create_linear_model(n_entrees, n_sorties, 42)
+    lib.set_weights(modele, poids.ctypes.data_as(double_ptr))
+    scores = np.zeros(n_sorties, dtype=np.float64)
+    lib.predict_scores(modele, x.ctypes.data_as(double_ptr), 1, scores.ctypes.data_as(double_ptr))
+    lib.delete_linear_model(modele)
+    return classes[int(np.argmax(scores))], scores, classes
+
+
+# ---------- RBF (fichier .npz exporté depuis le notebook) ----------
+modele_rbf = None
+
+
+def predire_rbf(image):
+    global modele_rbf
+    if modele_rbf is None:
+        with np.load(MODELES / "RBF" / "rbf.npz", allow_pickle=False) as data:
+            modele_rbf = {k: data[k].copy() for k in data.files}
+        modele_rbf["config"] = json.loads(str(modele_rbf["config"]))
+        modele_rbf["classes"] = modele_rbf["classes"].tolist()
+        modele_rbf["taille"] = int(modele_rbf["taille"])
+    m = modele_rbf
+
+    x = iu.preprocess_image(image, m["taille"])[0]
+    gamma = float(m["config"]["gamma"])
+    scores = []
+    for c in range(len(m["classes"])):
+        centres = m[f"centers_{c}"]
+        poids = m[f"weights_{c}"]
+        scores.append(float(np.dot(poids, np.exp(-gamma * np.sum((centres - x) ** 2, axis=1)))))
+    return m["classes"][int(np.argmax(scores))], np.array(scores), m["classes"]
+
+
+# ---------- L'API ----------
+app = Flask(__name__)
+
+
+@app.route("/")
+def accueil():
+    # la page web (le client) est servie par le serveur
+    return send_from_directory(BASE, "index.html")
+
+
+@app.route("/modeles")
+def liste_modeles():
+    return jsonify({"modeles": ["MLP", "Linear Model", "RBF"]})
+
+
+@app.route("/predict", methods=["POST"])
+def predict():
+    nom = request.form.get("modele", "MLP")
+    fichier = request.files.get("image")
+    if fichier is None:
+        return jsonify({"erreur": "aucune image reçue"}), 400
+
+    try:
+        image = Image.open(fichier.stream)
+        if nom == "MLP":
+            classe, scores, classes = predire_mlp(image)
+        elif nom == "Linear Model":
+            classe, scores, classes = predire_lineaire(image)
+        elif nom == "RBF":
+            classe, scores, classes = predire_rbf(image)
+        else:
+            return jsonify({"erreur": "modèle inconnu : " + nom}), 400
+    except Exception as e:
+        return jsonify({"erreur": str(e)}), 500
+
+    return jsonify({"modele": nom, "classe": classe, "classes": classes,
+                    "scores": [float(s) for s in scores]})
+
+
+if __name__ == "__main__":
+    app.run(port=5001)
