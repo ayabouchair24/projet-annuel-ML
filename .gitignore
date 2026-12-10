@@ -1,9 +1,46 @@
-
+# Bibliothèques C++ compilées
 *.dll
 *.so
 *.dylib
+cmake-build-*/
+
+# Modèles et fichiers générés
 *.npz
 *.bin
+
+# Environnements virtuels Python
+.venv/
+venv/
+
+# Fichiers temporaires Python
 __pycache__/
-cmake-build-*/
+*.pyc
+*.pyo
+
+# Fichiers temporaires Jupyter
 .ipynb_checkpoints/
+
+# Cache du dataset
+cache/
+.cache/
+
+# Sauvegarde des doublons retirés
+doublons_dataset/
+
+# Configuration des IDE
+.idea/
+.vscode/
+
+# Fichiers système
+.DS_Store
+Thumbs.db
+
+# Modèles finaux à conserver
+!results/modele_lineaire/modele_lineaire.npz
+!models/modele_lineaire.npz
+!models/modele_lineaire.bin
+/dataset/
+/doublons_dataset/
+/cache/
+/.venv/
+/.idea/

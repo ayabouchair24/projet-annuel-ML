@@ -1,0 +1,10 @@
+{
+ "size": 8,
+ "algo": "Rosenblatt",
+ "validation": 0.7435897435897436,
+ "train": 0.7791592658377738,
+ "effectifs": [
+  4286,
+  1067
+ ]
+}
