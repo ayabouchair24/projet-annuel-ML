@@ -19,3 +19,7 @@ Thumbs.db
 
 # Dataset (trop lourd pour GitHub)
 dataset/
+
+# Générés automatiquement par les notebooks d'Assia
+cache/
+doublons_dataset/

@@ -2,17 +2,18 @@
 // ASSIA
 // linear_model.cpp  -  Modèle linéaire (bibliothèque dynamique pour ctypes)
 // Projet annuel IABD - classification d'images de fleurs
-//
-// Contenu :
-//   - Classification : règle de Rosenblatt (avec pas d'apprentissage et élan)
-//   - Régression     : pseudo-inverse (moindres carrés, avec petite régularisation)
+// Contenu (notions du cours) :
+//   - Classification : règle de Rosenblatt  W <- W + alpha * (Y - g(X)) * X
+//                      (avec pas d'apprentissage alpha et élan)
+//   - Régression     : pseudo-inverse  W = ((X^T X)^-1 X^T) Y
 //   - Sauvegarde / chargement du modèle
 //
 // Convention :
 //   - Un modèle a n_in entrées et n_out sorties (n_out = nb de classes en
-//     classification "one-hot" avec cibles -1 / +1).
+//     classification "one-hot" avec cibles -1 / +1 : une colonne de Y par classe,
+//     comme la matrice Y à plusieurs colonnes du cours).
 //   - Les poids sont stockés dans un tableau de taille n_out * (n_in + 1) :
-//     pour la sortie k, w[k*(n_in+1) + 0] est le biais, puis les n_in poids.
+//     pour la sortie k, w[k*(n_in+1) + 0] est le biais (x0 = 1), puis les n_in poids.
 //   - Les matrices sont passées "aplaties" ligne par ligne (row-major) :
 //     X[i*n_in + j] = composante j de l'exemple i
 //     Y[i*n_out + k] = cible k de l'exemple i
@@ -21,11 +22,15 @@
 //   Linux/Mac : g++ -O2 -std=c++17 -shared -fPIC -o liblinear_model.so linear_model.cpp
 //   Windows   : g++ -O2 -std=c++17 -shared -o linear_model.dll linear_model.cpp
 //   (ou Visual Studio : projet "DLL", fichier unique)
+//
+// Aucune exception ne doit traverser la frontière extern "C" (sinon Python
+// plante) : les fonctions qui allouent de la mémoire renvoient un code d'erreur.
 // ============================================================================
 
 #include <cmath>
 #include <cstdio>
-#include <cstdint>
+#include <exception>
+#include <new>
 #include <numeric>
 #include <random>
 #include <vector>
@@ -49,7 +54,7 @@ struct LinearModel {
         for (auto& v : w) v = dist(gen);
     }
 
-    // Score brut (avant le signe) de la sortie k pour l'exemple x
+    // Score brut (avant le signe) de la sortie k pour l'exemple x : W^T X avec x0 = 1
     double score(const double* x, int k) const {
         const double* wk = &w[(size_t)k * (n_in + 1)];
         double s = wk[0];
@@ -63,7 +68,11 @@ struct LinearModel {
 // ---------------------------------------------------------------------------
 EXPORT void* create_linear_model(int n_in, int n_out, int seed) {
     if (n_in <= 0 || n_out <= 0) return nullptr;
-    return new LinearModel(n_in, n_out, (unsigned)seed);
+    try {
+        return new LinearModel(n_in, n_out, (unsigned)seed);
+    } catch (const std::exception&) {
+        return nullptr;
+    }
 }
 
 EXPORT void delete_linear_model(void* model) {
@@ -75,6 +84,7 @@ EXPORT int get_n_out(void* model) { return static_cast<LinearModel*>(model)->n_o
 
 // ---------------------------------------------------------------------------
 // Accès aux poids (copie vers / depuis un tableau fourni par Python)
+// Le tableau doit contenir n_out * (n_in + 1) valeurs (vérifié côté Python).
 // ---------------------------------------------------------------------------
 EXPORT void get_weights(void* model, double* out) {
     auto* m = static_cast<LinearModel*>(model);
@@ -97,75 +107,102 @@ EXPORT void predict_scores(void* model, const double* X, int n_samples, double* 
 }
 
 // ---------------------------------------------------------------------------
-// Classification : règle de Rosenblatt
-//   Pour chaque exemple et chaque sortie k :
-//       y_hat = signe(w_k . x)        (+1 si score >= 0, sinon -1)
-//       delta = lr * (y - y_hat) * x  (+ momentum * delta précédent)
-//       w_k  += delta
-//   Les cibles Y valent -1 ou +1.
-//   history (taille epochs, peut être nullptr) reçoit, pour chaque epoch, la
-//   proportion d'exemples pour lesquels au moins une sortie était fausse.
-//   Retourne le nombre d'epochs réellement effectuées (arrêt si erreur = 0).
+// Classification : règle de Rosenblatt (cours)
+//   Pour chaque exemple (pris dans un ordre aléatoire) et chaque sortie k :
+//       g     = signe(W_k . X)            (+1 si score >= 0, sinon -1)
+//       delta = alpha * (Y - g) * X  +  elan * delta précédent
+//       W_k  += delta
+//   Les cibles Y valent -1 ou +1. Si l'exemple est bien classé, Y - g = 0 : sans
+//   élan rien ne change, avec élan la correction précédente continue de s'appliquer.
+//   A la fin de chaque epoch on RECOMPTE l'erreur avec les poids définitifs de
+//   l'epoch : history[e] = proportion d'exemples pour lesquels au moins une
+//   sortie est fausse (history : taille epochs, peut être nullptr).
+//   On s'arrête dès que cette erreur vaut 0 (tout est bien classé).
+//   Retourne le nombre d'epochs effectuées, ou -1 si les paramètres sont invalides.
 // ---------------------------------------------------------------------------
 EXPORT int train_rosenblatt(void* model, const double* X, const double* Y,
                             int n_samples, double lr, double momentum,
                             int epochs, int seed, double* history) {
     auto* m = static_cast<LinearModel*>(model);
+    if (n_samples <= 0 || epochs <= 0) return -1;
     const int d = m->n_in + 1;
-    std::vector<int> order(n_samples);
+
+    std::vector<int> order;
+    std::vector<double> prev_delta;  // dernière correction de chaque poids pour l'élan
+    try {
+        order.resize(n_samples);
+        prev_delta.assign(m->w.size(), 0.0);
+    } catch (const std::exception&) {
+        return -1;
+    }
     std::iota(order.begin(), order.end(), 0);
     std::mt19937 gen((unsigned)seed);
-    std::vector<double> prev_delta(m->w.size(), 0.0);
 
     int done = 0;
     for (int e = 0; e < epochs; ++e) {
+        // 1- un passage sur tous les exemples, dans un ordre aléatoire
         std::shuffle(order.begin(), order.end(), gen);
-        int wrong_samples = 0;
         for (int idx = 0; idx < n_samples; ++idx) {
             const int i = order[idx];
             const double* x = X + (size_t)i * m->n_in;
-            bool any_wrong = false;
             for (int k = 0; k < m->n_out; ++k) {
                 const double y = Y[(size_t)i * m->n_out + k];
                 const double y_hat = (m->score(x, k) >= 0.0) ? 1.0 : -1.0;
+                const double err = y - y_hat;  // 0, +2 ou -2
+                if (err == 0.0 && momentum == 0.0) continue;  
                 double* wk = &m->w[(size_t)k * d];
                 double* pk = &prev_delta[(size_t)k * d];
-                const double err = y - y_hat;  // 0, +2 ou -2
-                if (err != 0.0) any_wrong = true;
-                // biais
-                double dlt = lr * err + momentum * pk[0];
-                wk[0] += dlt; pk[0] = dlt;
-                for (int j = 0; j < m->n_in; ++j) {
-                    dlt = lr * err * x[j] + momentum * pk[j + 1];
-                    wk[j + 1] += dlt; pk[j + 1] = dlt;
+                for (int j = 0; j < d; ++j) {
+                    const double xj = (j == 0) ? 1.0 : x[j - 1];  // j = 0 : biais (x0 = 1)
+                    const double delta = lr * err * xj + momentum * pk[j];
+                    wk[j] += delta;
+                    pk[j] = delta;
                 }
             }
-            if (any_wrong) ++wrong_samples;
+        }
+        // 2- erreur de fin d'epoch, avec les poids définitifs de l'epoch
+        int wrong_samples = 0;
+        for (int i = 0; i < n_samples; ++i) {
+            const double* x = X + (size_t)i * m->n_in;
+            for (int k = 0; k < m->n_out; ++k) {
+                const double y_hat = (m->score(x, k) >= 0.0) ? 1.0 : -1.0;
+                if (y_hat != Y[(size_t)i * m->n_out + k]) { ++wrong_samples; break; }
+            }
         }
         if (history) history[e] = (double)wrong_samples / n_samples;
         ++done;
-        if (wrong_samples == 0) break;  // convergence : tout est bien classé
+        if (wrong_samples == 0) break;  // convergence
     }
     return done;
 }
 
 // ---------------------------------------------------------------------------
-// Régression (ou classification par moindres carrés) : pseudo-inverse
-//   W = (X^T X + ridge * I)^-1 X^T Y      où X contient une colonne de 1 (biais)
-//   La régularisation ridge (très petite par défaut, ex. 1e-8) évite les
-//   matrices singulières. Résolution par élimination de Gauss-Jordan avec
-//   pivot partiel.
-//   Retourne 0 si OK, -1 si la matrice est singulière.
+// Régression (ou classification par moindres carrés) : pseudo-inverse (cours)
+//       W = ((X^T X)^-1 X^T) Y        où X contient une colonne de 1 (biais)
+//   Hypothèse du cours : nombre de paramètres <= nombre d'exemples (vérifiée
+//   côté Python).
+//   On calcule (X^T X)^-1 X^T Y par élimination de Gauss-Jordan avec pivot
+//   partiel sur [X^T X | X^T Y] (même résultat que l'inverse, en plus direct).
+//   "garde_fou" est un tout petit nombre (1e-8) ajouté à la diagonale pour que
+//   le calcul reste possible quand des points sont alignés (X^T X singulière,
+//   cas "Linear Tricky"). Ce n'est pas un réglage du modèle.
+//   Retourne 0 si OK, -1 si la matrice est singulière, -2 si mémoire insuffisante.
 // ---------------------------------------------------------------------------
 EXPORT int train_pseudo_inverse(void* model, const double* X, const double* Y,
-                                int n_samples, double ridge) {
+                                int n_samples, double garde_fou) {
     auto* m = static_cast<LinearModel*>(model);
     const int d = m->n_in + 1;
     const int K = m->n_out;
 
-    // A = X^T X + ridge*I  (d x d) ; B = X^T Y  (d x K)
-    std::vector<double> A((size_t)d * d, 0.0), B((size_t)d * K, 0.0);
-    std::vector<double> xi(d);
+    // A = X^T X + garde_fou*I  (d x d) ; B = X^T Y  (d x K)
+    std::vector<double> A, B, xi;
+    try {
+        A.assign((size_t)d * d, 0.0);
+        B.assign((size_t)d * K, 0.0);
+        xi.resize(d);
+    } catch (const std::exception&) {
+        return -2;
+    }
     for (int i = 0; i < n_samples; ++i) {
         xi[0] = 1.0;
         for (int j = 0; j < m->n_in; ++j) xi[j + 1] = X[(size_t)i * m->n_in + j];
@@ -177,7 +214,7 @@ EXPORT int train_pseudo_inverse(void* model, const double* X, const double* Y,
     }
     for (int a = 0; a < d; ++a) {
         for (int b = 0; b < a; ++b) A[(size_t)a * d + b] = A[(size_t)b * d + a];  // symétrie
-        A[(size_t)a * d + a] += ridge;
+        A[(size_t)a * d + a] += garde_fou;
     }
 
     // Gauss-Jordan sur [A | B]
@@ -218,11 +255,11 @@ EXPORT int save_linear_model(void* model, const char* path) {
     auto* m = static_cast<LinearModel*>(model);
     FILE* f = std::fopen(path, "wb");
     if (!f) return -1;
-    std::fwrite(&m->n_in, sizeof(int), 1, f);
-    std::fwrite(&m->n_out, sizeof(int), 1, f);
-    std::fwrite(m->w.data(), sizeof(double), m->w.size(), f);
-    std::fclose(f);
-    return 0;
+    bool ok = std::fwrite(&m->n_in, sizeof(int), 1, f) == 1 &&
+              std::fwrite(&m->n_out, sizeof(int), 1, f) == 1 &&
+              std::fwrite(m->w.data(), sizeof(double), m->w.size(), f) == m->w.size();
+    ok = (std::fclose(f) == 0) && ok;
+    return ok ? 0 : -1;
 }
 
 EXPORT void* load_linear_model(const char* path) {
@@ -234,7 +271,13 @@ EXPORT void* load_linear_model(const char* path) {
         std::fclose(f);
         return nullptr;
     }
-    auto* m = new LinearModel(n_in, n_out, 0);
+    LinearModel* m = nullptr;
+    try {
+        m = new LinearModel(n_in, n_out, 0);
+    } catch (const std::exception&) {  // fichier corrompu : tailles absurdes
+        std::fclose(f);
+        return nullptr;
+    }
     size_t read = std::fread(m->w.data(), sizeof(double), m->w.size(), f);
     std::fclose(f);
     if (read != m->w.size()) { delete m; return nullptr; }

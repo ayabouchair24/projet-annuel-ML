@@ -1,33 +1,62 @@
+<!-- Nadine Zerguine -->
 <!DOCTYPE html>
 <html lang="fr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Classification de fleurs</title>
+<title>FlorID</title>
 <style>
-  body { font-family: Arial, sans-serif; background: #f4f6f4; margin: 0; }
-  .carte { max-width: 480px; margin: 40px auto; background: white; padding: 24px; border-radius: 10px; box-shadow: 0 1px 6px #0002; }
-  h1 { font-size: 22px; margin-top: 0; }
+  body { font-family: Georgia, serif; background: linear-gradient(#fff5f7, #f5e6d3); margin: 0; min-height: 100vh; color: #5a3b45; }
+  .carte { max-width: 480px; margin: 30px auto; background: #fffdfb; padding: 24px; border-radius: 16px; box-shadow: 0 2px 12px #d96a8b33; }
+  .entete { text-align: center; }
+  .entete svg { width: 80px; height: 80px; }
+  h1 { font-size: 34px; margin: 4px 0 0 0; color: #d96a8b; letter-spacing: 2px; }
+  .slogan { font-style: italic; margin: 6px 0 20px 0; color: #9a6b78; }
+  h2 { font-size: 16px; margin: 18px 0 8px 0; color: #c2587a; }
   label { margin-right: 12px; }
-  img { max-width: 100%; max-height: 260px; display: block; margin: 16px 0; }
-  button { background: #2e7d32; color: white; border: none; padding: 10px 18px; border-radius: 6px; font-size: 15px; cursor: pointer; }
-  .resultat { margin-top: 18px; }
-  .classe { font-size: 20px; font-weight: bold; color: #2e7d32; }
+  img { max-width: 100%; max-height: 260px; display: block; margin: 16px auto; border-radius: 12px; border: 3px solid #f7c6d3; }
+  button { background: linear-gradient(#f2a0b8, #e07a9a); color: white; border: none; padding: 10px 22px; border-radius: 20px; font-size: 16px; cursor: pointer; }
+  .resultat { margin-top: 18px; background: #fff5f7; border-radius: 12px; padding: 12px; }
+  .classe { font-size: 22px; font-weight: bold; color: #d96a8b; }
   .erreur { color: #b00020; }
-  td { padding: 2px 14px 2px 0; }
+  .info { background: #fff5f7; border-left: 4px solid #e58aa5; padding: 8px 12px; border-radius: 8px; font-size: 14px; }
+  .ligne { margin: 6px 0; }
+  .fond { background: #f5e6d3; border-radius: 8px; height: 16px; }
+  .barre { background: linear-gradient(90deg, #f7c6d3, #e07a9a); height: 16px; border-radius: 8px; }
 </style>
 </head>
 <body>
 <div class="carte">
-  <h1>Classification de fleurs</h1>
-  <p>1. Choisis un modèle</p>
+  <div class="entete">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="petale" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f7c6d3"/>
+      <stop offset="1" stop-color="#e58aa5"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#petale)" stroke="#d96a8b" stroke-width="1">
+    <ellipse cx="50" cy="26" rx="13" ry="21"/>
+    <ellipse cx="50" cy="26" rx="13" ry="21" transform="rotate(72 50 50)"/>
+    <ellipse cx="50" cy="26" rx="13" ry="21" transform="rotate(144 50 50)"/>
+    <ellipse cx="50" cy="26" rx="13" ry="21" transform="rotate(216 50 50)"/>
+    <ellipse cx="50" cy="26" rx="13" ry="21" transform="rotate(288 50 50)"/>
+  </g>
+  <circle cx="50" cy="50" r="10" fill="#f5e6d3" stroke="#d9b99b" stroke-width="1.5"/>
+</svg>
+
+    <h1>FlorID</h1>
+    <p class="slogan">Découvrons quelle fleur c'est cette fois-ci !</p>
+  </div>
+  <p class="info">FlorID ne connaît que 3 fleurs : le <b>jasmin</b>, la <b>jonquille</b> et le <b>tournesol</b>. Avec une autre fleur, sa réponse sera forcément fausse.</p>
+  <h2>1. Choisis un modèle</h2>
   <div id="modeles"></div>
-  <p>2. Choisis une photo (jasmin, jonquille ou tournesol)</p>
+  <h2>2. Choisis une photo (jasmin, jonquille ou tournesol)</h2>
   <input type="file" id="fichier" accept="image/*">
   <img id="apercu" style="display:none">
-  <p>3. Lance la prédiction</p>
-  <button onclick="classifier()">Classifier</button>
-  <div class="resultat" id="resultat"></div>
+  <h2>3. Lance la prédiction</h2>
+  <button onclick="classifier()">Découvrir la fleur</button>
+  <div class="resultat" id="resultat">Ta réponse apparaîtra ici.</div>
 </div>
 
 <script>
@@ -77,11 +106,16 @@ function classifier() {
         return;
       }
       let html = "Prédiction (" + rep.modele + ") : <span class='classe'>" + rep.classe + "</span>";
-      html += "<p>Scores du modèle (ce ne sont pas des probabilités) :</p><table>";
+      html += "<p>Scores du modèle (ce ne sont pas des probabilités) :</p>";
       for (let i = 0; i < rep.classes.length; i++) {
-        html += "<tr><td>" + rep.classes[i] + "</td><td>" + rep.scores[i].toFixed(3) + "</td></tr>";
+        // le score va de -1 à 1 : on le ramène entre 0 et 100 % pour la barre
+        let largeur = Math.min(100, Math.max(0, (rep.scores[i] + 1) / 2 * 100));
+        if (largeur < 0) largeur = 0;
+        if (largeur > 100) largeur = 100;
+        html += "<div class='ligne'>" + rep.classes[i] + " (" + rep.scores[i].toFixed(3) + ")";
+        html += "<div class='fond'><div class='barre' style='width:" + largeur + "%'></div></div></div>";
       }
-      resultat.innerHTML = html + "</table>";
+      resultat.innerHTML = html;
     })
     .catch(() => {
       resultat.innerHTML = "<span class='erreur'>Le serveur ne répond pas. Lance d'abord : python app/serveur.py</span>";

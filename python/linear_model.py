@@ -3,7 +3,7 @@ Assia
 
 linear_model.py - Interface Python (ctypes) vers la bibliothèque C++ du modèle linéaire.
 
-La bibliothèque doit être compilée avant (voir cpp/build.sh ou cpp/build.bat) :
+La bibliothèque doit être compilée avant (commande dans le notebook, section 1) :
     Linux  : liblinear_model.so
     Mac    : liblinear_model.dylib
     Windows: linear_model.dll
@@ -28,7 +28,9 @@ def _lib_name():
 def load_library(lib_dir=None):
     """Charge la bibliothèque et déclare les types (argtypes / restype)."""
     if lib_dir is None:
-        lib_dir = os.path.dirname(os.path.abspath(__file__))
+        lib_dir = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "src")
+        )
     path = os.path.abspath(os.path.join(lib_dir, _lib_name()))
     if not os.path.exists(path):
         raise FileNotFoundError(f"Bibliothèque introuvable : {path}. Compilez d'abord cpp/linear_model.cpp.")
@@ -78,7 +80,7 @@ class LinearModel:
         else:
             self._h = self.lib.create_linear_model(int(n_in), int(n_out), int(seed))
             if not self._h:
-                raise ValueError("Création du modèle impossible (n_in / n_out invalides).")
+                raise ValueError("Création du modèle impossible (n_in / n_out invalides ou mémoire insuffisante).")
         self.n_in = self.lib.get_n_in(self._h)
         self.n_out = self.lib.get_n_out(self._h)
 
@@ -94,33 +96,71 @@ class LinearModel:
         except Exception:
             pass
 
+    # -- vérifications de formes (le C++ ne peut pas les faire : il ne voit que des pointeurs) --
+    def _check_open(self):
+        if not getattr(self, "_h", None):
+            raise RuntimeError("Le modèle a été fermé (close()).")
+
+    def _as_X(self, X):
+        X = np.ascontiguousarray(X, dtype=np.float64)
+        if X.ndim != 2 or X.shape[1] != self.n_in:
+            raise ValueError(f"X doit avoir la forme (n_exemples, {self.n_in}), reçu {X.shape}.")
+        return X
+
+    def _as_Y(self, Y, n):
+        Y = np.ascontiguousarray(Y, dtype=np.float64)
+        if Y.size != n * self.n_out:
+            raise ValueError(f"Y doit contenir {n} x {self.n_out} valeurs, reçu {Y.shape}.")
+        return Y.reshape(n, self.n_out)
+
     # -- entraînement -----------------------------------------------------
     def fit_rosenblatt(self, X, Y, lr=0.01, momentum=0.0, epochs=100, seed=0):
-        """Classification. Y : cibles -1/+1 de forme (n, n_out). Retourne l'historique d'erreur par epoch."""
-        X = np.ascontiguousarray(X, dtype=np.float64)
-        Y = np.ascontiguousarray(Y, dtype=np.float64).reshape(len(X), self.n_out)
+        """Classification (règle de Rosenblatt).
+        Y : cibles -1/+1 de forme (n, n_out).
+        Retourne, pour chaque epoch effectuée, la proportion d'exemples pour lesquels au moins
+        une sortie est fausse (mesurée avec les poids de fin d'epoch). S'arrête à 0."""
+        self._check_open()
+        X = self._as_X(X)
+        Y = self._as_Y(Y, len(X))
+        if len(X) == 0 or epochs <= 0:
+            raise ValueError("Il faut au moins un exemple et une epoch.")
         hist = np.zeros(epochs, dtype=np.float64)
         done = self.lib.train_rosenblatt(self._h, X, Y, len(X), lr, momentum, epochs, seed, hist)
+        if done < 0:
+            raise ValueError("Paramètres d'entraînement invalides.")
         return hist[:done]
 
-    def fit_pseudo_inverse(self, X, Y, ridge=1e-8):
-        """Régression (ou classification par moindres carrés)."""
-        X = np.ascontiguousarray(X, dtype=np.float64)
-        Y = np.ascontiguousarray(Y, dtype=np.float64).reshape(len(X), self.n_out)
-        status = self.lib.train_pseudo_inverse(self._h, X, Y, len(X), ridge)
+    def fit_pseudo_inverse(self, X, Y, garde_fou=1e-8):
+        """Régression par pseudo-inverse : W = ((X^T X)^-1 X^T) Y.
+
+        Hypothèse du cours : nombre de paramètres (n_in + 1) <= nombre d'exemples.
+        `garde_fou` est un tout petit nombre ajouté à la diagonale de X^T X pour que le calcul
+        aboutisse quand les points sont alignés. Ce n'est pas un réglage du modèle."""
+        self._check_open()
+        X = self._as_X(X)
+        Y = self._as_Y(Y, len(X))
+        if len(X) < self.n_in + 1:
+            raise ValueError(
+                f"Pseudo-inverse impossible : {self.n_in + 1} paramètres par sortie pour seulement "
+                f"{len(X)} exemples (le cours suppose nb de paramètres <= nb d'exemples). "
+                f"Réduisez le nombre d'entrées (images plus petites) ou utilisez Rosenblatt.")
+        status = self.lib.train_pseudo_inverse(self._h, X, Y, len(X), garde_fou)
+        if status == -2:
+            raise MemoryError("Mémoire insuffisante pour la pseudo-inverse.")
         if status != 0:
-            raise np.linalg.LinAlgError("Matrice singulière : augmentez le paramètre ridge.")
+            raise np.linalg.LinAlgError("Matrice X^T X singulière (points alignés ou colonnes redondantes).")
         return self
 
     # -- prédiction -------------------------------------------------------
     def predict_scores(self, X):
-        X = np.ascontiguousarray(X, dtype=np.float64)
+        self._check_open()
+        X = self._as_X(X)
         out = np.zeros((len(X), self.n_out), dtype=np.float64)
         self.lib.predict_scores(self._h, X, len(X), out)
         return out
 
     def predict_class(self, X):
-        """Classe prédite : signe si une seule sortie, argmax des scores sinon (pas de softmax)."""
+        """Classe prédite : signe si une seule sortie, argmax des scores sinon."""
         s = self.predict_scores(X)
         if self.n_out == 1:
             return np.where(s[:, 0] >= 0, 1, -1)
@@ -132,15 +172,20 @@ class LinearModel:
 
     # -- poids, sauvegarde ------------------------------------------------
     def get_weights(self):
+        self._check_open()
         w = np.zeros(self.n_out * (self.n_in + 1), dtype=np.float64)
         self.lib.get_weights(self._h, w)
         return w.reshape(self.n_out, self.n_in + 1)
 
     def set_weights(self, w):
+        self._check_open()
         w = np.ascontiguousarray(w, dtype=np.float64)
+        if w.shape != (self.n_out, self.n_in + 1):
+            raise ValueError(f"w doit avoir la forme ({self.n_out}, {self.n_in + 1}), reçu {w.shape}.")
         self.lib.set_weights(self._h, w)
 
     def save(self, path):
+        self._check_open()
         if self.lib.save_linear_model(self._h, path.encode("utf-8")) != 0:
             raise IOError(f"Impossible d'écrire {path}")
 
