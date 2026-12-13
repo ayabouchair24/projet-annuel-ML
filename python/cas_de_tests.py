@@ -1,6 +1,6 @@
 """
 Assia
-cas_de_tests.py : fonctions utilisées par les notebooks de validation du modèle linéaire
+cas_de_tests.py : fonctions utilisées par les notebooks de cas de tests du modèle linéaire
 (cas de tests de classification / régression et étude de la convergence).
 L'entraînement est fait par la bibliothèque C++ ; ici on prépare, on mesure et on trace.
 """

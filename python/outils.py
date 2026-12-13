@@ -95,8 +95,7 @@ def stratifie(y, frac, seed=0):
 class Donnees:
     """Le dataset prêt à l'emploi.
        imgs   : images réduites (n, 64, 64, 3) en uint8     labels : numéro de classe     classes : noms
-       idx_tr / idx_te : entraînement / test (découpage du dataset, utilisé tel quel)
-       idx_fit / idx_va : l'entraînement coupé en ajustement (80 %) et validation (20 %)"""
+       idx_tr / idx_te : entraînement / test (découpage du dataset, utilisé tel quel)"""
 
     def __init__(self, dataset_dir=None, base=64):
         self.dataset_dir = dataset_dir or trouver_dataset()
@@ -119,8 +118,6 @@ class Donnees:
         self.K = len(self.classes)
         self.idx_tr = np.where(self.parts == "train")[0]
         self.idx_te = np.where(self.parts == "test")[0]
-        a, b = stratifie(self.labels[self.idx_tr], 0.8, seed=1)
-        self.idx_fit, self.idx_va = self.idx_tr[a], self.idx_tr[b]
 
     def features(self, size):
         """Images réduites à size x size (moyenne de blocs), pixels dans [0,1], aplaties : (n, size*size*3)."""
@@ -189,22 +186,19 @@ def tracer_confusion(ax, M, classes, titre):
             ax.text(j, i, M[i, j], ha="center", va="center", color="w" if M[i, j] > M.max() / 2 else "k")
 
 
-def entrainer_par_epoch(lib, Xtr, ytr, K, Xva=None, yva=None, epochs=40, lr=0.001, seed=0):
-    """Rosenblatt (une sortie par classe) entraîné une epoch à la fois, pour tracer la précision
-    d'entraînement (1 - Ein) et, si on fournit une validation, celle de validation.
-    
+def entrainer_par_epoch(lib, Xtr, ytr, K, epochs=40, lr=0.001, seed=0):
+    """Rosenblatt (une sortie par classe) entraîné une epoch à la fois, pour tracer la précision d'entraînement (1 - Ein).
+
     Sur des données non séparables Rosenblatt oscille : on garde les poids de l'epoch où la précision
-    d'ENTRAÎNEMENT est la meilleure (la validation n'intervient pas dans ce choix).
-    Renvoie (modèle, précisions train, précisions validation, numéro de la meilleure epoch)."""
+    d'entraînement est la meilleure.
+    Renvoie (modèle, précisions d'entraînement, numéro de la meilleure epoch)."""
     m = LinearModel(Xtr.shape[1], K, seed=seed, lib=lib)
     Ytr = one_hot_pm1(ytr, K)
-    tr_acc, va_acc, best = [], [], (-1.0, None, 0)
+    tr_acc, best = [], (-1.0, None, 0)
     for e in range(epochs):
         m.fit_rosenblatt(Xtr, Ytr, lr=lr, momentum=0.0, epochs=1, seed=seed + e)
         tr_acc.append(precision(m, Xtr, ytr))
-        if Xva is not None:
-            va_acc.append(precision(m, Xva, yva))
         if tr_acc[-1] > best[0]:
             best = (tr_acc[-1], m.get_weights().copy(), e + 1)
     m.set_weights(best[1])
-    return m, tr_acc, va_acc, best[2]
+    return m, tr_acc, best[2]

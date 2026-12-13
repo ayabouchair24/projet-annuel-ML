@@ -1,4 +1,4 @@
-# Fichier de Nadine Zerguine : wrapper Python du MLP
+# Fichier de Nadine Zerguine 
 import ctypes
 import json
 import numpy as np
@@ -80,24 +80,18 @@ class MLP:
             return float(np.mean(bonnes))
         return float(np.mean(np.abs(self.predict(X) - Y)))
 
-    def fit(self, X, Y, alpha=0.01, epochs=1000, X_val=None, Y_val=None, log_every=None):
+    def fit(self, X, Y, alpha=0.01, epochs=1000, log_every=None):
         Xp = np.ascontiguousarray(X, dtype=np.float64)
         Yp = np.ascontiguousarray(np.array(Y, dtype=np.float64).reshape(len(Xp), -1))
         if log_every is None:
             log_every = max(1, epochs // 100)
 
         hist = {"epoch": [], "train_loss": [], "train_score": []}
-        if X_val is not None:
-            hist["val_loss"] = []
-            hist["val_score"] = []
 
         def noter(ep):
             hist["epoch"].append(ep)
             hist["train_loss"].append(self.loss(X, Y))
             hist["train_score"].append(self.score(X, Y))
-            if X_val is not None:
-                hist["val_loss"].append(self.loss(X_val, Y_val))
-                hist["val_score"].append(self.score(X_val, Y_val))
 
         noter(0)
         fait = 0

@@ -5,6 +5,7 @@
 # - Modèle linéaire : code d'Assia (src/linear_model.cpp et python/linear_model.py), poids dans models/modele_lineaire/modele_lineaire.npz
 # - RBF : fichier models/RBF/rbf_kmeans.npz exporté par le notebook d'Aya (centres + poids, calcul en numpy)
 # Un modèle dont le fichier n'existe pas encore n'est pas proposé dans la page.
+
 import sys
 from pathlib import Path
 
@@ -17,7 +18,6 @@ RACINE = BASE.parent
 MODELES = RACINE / "models"
 PORT = 5002
 
-# le fichier de chaque modèle
 FICHIERS = {"Linear Model": MODELES / "modele_lineaire" / "modele_lineaire.npz",
             "MLP": MODELES / "MLP" / "mlp_tanh.npz",
             "RBF": MODELES / "RBF" / "rbf_kmeans.npz"}
@@ -28,7 +28,6 @@ import mlp_wrapper as mw
 import linear_model as lm
 from mlp_wrapper import MLP
 
-# ---------- La bibliothèque C++ (on prend la première qui existe) ----------
 CHEMINS = [BASE / "libPA_V2.dll",
            RACINE / "build" / "libPA_V2.dylib",
            RACINE / "build" / "libPA_V2.so",
@@ -43,7 +42,6 @@ if chemin_lib is None:
 
 mw.load_library(str(chemin_lib))
 
-# ---------- MLP : chargé une seule fois, au premier appel ----------
 modele_mlp = None
 
 
@@ -58,7 +56,6 @@ def predire_mlp(image):
     return classes[int(np.argmax(scores))], scores, classes
 
 
-# ---------- Modèle linéaire (code d'Assia : python/linear_model.py + src/linear_model.cpp) ----------
 modele_lineaire = None
 
 
@@ -73,7 +70,6 @@ def predire_lineaire(image):
         modele_lineaire["modele"].set_weights(modele_lineaire["poids"])
     m = modele_lineaire
 
-    # même prétraitement que le notebook d'Assia : 64x64, moyenne par blocs, pixels entre 0 et 1, standardisés
     taille = m["taille"]
     image = image.convert("RGB").resize((64, 64), Image.Resampling.BOX)
     x = np.asarray(image, dtype=np.float64)
@@ -85,9 +81,7 @@ def predire_lineaire(image):
     return m["classes"][int(np.argmax(scores))], scores, m["classes"]
 
 
-# ---------- RBF (fichier rbf_kmeans.npz du notebook d'Aya) ----------
-# Le fichier contient, pour chaque classe (un contre tous) : les centres et les poids.
-# Score d'une classe = somme sur les centres de poids * exp(-gamma * distance au carré).
+
 modele_rbf = None
 
 
@@ -102,7 +96,6 @@ def predire_rbf(image):
                           "taille": tuple(int(v) for v in data["image_size"])}
     m = modele_rbf
 
-    # même prétraitement que dans le notebook d'Aya : gris, 32x32, pixels entre 0 et 1
     image = image.convert("L").resize(m["taille"])
     x = np.asarray(image, dtype=np.float64).flatten() / 255.0
 
@@ -113,7 +106,6 @@ def predire_rbf(image):
     return m["classes"][int(np.argmax(scores))], np.array(scores), m["classes"]
 
 
-# ---------- L'API ----------
 app = Flask(__name__)
 
 FONCTIONS = {"Linear Model": predire_lineaire, "MLP": predire_mlp, "RBF": predire_rbf}
@@ -121,13 +113,11 @@ FONCTIONS = {"Linear Model": predire_lineaire, "MLP": predire_mlp, "RBF": predir
 
 @app.route("/")
 def accueil():
-    # la page web (le client) est servie par le serveur
     return send_from_directory(BASE, "index.html")
 
 
 @app.route("/modeles")
 def liste_modeles():
-    # seulement les modèles dont le fichier existe
     return jsonify({"modeles": [nom for nom in FONCTIONS if FICHIERS[nom].exists()]})
 
 

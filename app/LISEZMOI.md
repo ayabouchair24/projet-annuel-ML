@@ -38,7 +38,7 @@ Le serveur ne propose dans la page que les modèles dont le fichier existe :
 | MLP | `models/MLP/mlp_tanh.npz` | Nadine |
 | RBF | `models/RBF/rbf_kmeans.npz` | Aya |
 
-Chaque fichier est créé par le notebook correspondant (section « Sauvegarder »). Si un modèle manque, il n'apparaît pas dans la page : il faut d'abord lancer son notebook.
+Les fichiers de Assia (partie A) et de Nadine (partie B) sont créés par `notebooks/02_Experimentation.ipynb` ; celui du RBF a été enregistré par Aya (le notebook n'y touche pas). Si un modèle manque, il n'apparaît pas dans la page.
 
 ## Si ça ne marche pas
 
