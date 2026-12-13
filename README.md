@@ -13,7 +13,6 @@ Le nettoyage documenté dans le notebook 00 a retiré 15 occurrences redondantes
 | Tournesol | 1450 | 362 | 1812 |
 | **Total** | **4286** | **1067** | **5353** |
 
-Les quasi-doublons (recadrage, rotation, augmentation) ne sont pas exclus par ce contrôle. La provenance et les licences des images doivent être documentées avant redistribution.
 
 ## Architecture
 
