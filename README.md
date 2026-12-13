@@ -81,6 +81,4 @@ La configuration est sélectionnée sur validation dans le notebook 04. Le noteb
 
 Un modèle linéaire sur pixels réduits ne capture pas directement les formes complexes ni les invariances géométriques. La couleur, le fond et le cadrage peuvent influencer les prédictions. Un audit perceptuel des quasi-doublons, notamment des images augmentées, et une évaluation sur des images indépendantes constituent des prolongements utiles.
 
-## Fichiers locaux à exclure du dépôt
 
-Ajouter si nécessaire à `.gitignore` : `.venv/`, `__pycache__/`, `.ipynb_checkpoints/`, `cache/`, `doublons_dataset/`. Ne redistribuer les images que si leurs droits le permettent.
