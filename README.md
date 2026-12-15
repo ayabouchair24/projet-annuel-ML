@@ -184,7 +184,6 @@ Placer les images dans `dataset/` (voir plus haut). Au **premier lancement**, la
 
 | Fichier | Contenu |
 |---|---|
-| `models/modele_lineaire/modele_lineaire.bin` | poids du linéaire (écrits et relus par le C++) |
 | `models/modele_lineaire/modele_lineaire.npz` | poids, moyenne et écart-type, taille d'image, classes |
 | `models/MLP/mlp_tanh.npz` | poids du MLP et métadonnées (classes, taille d'image) |
 | `models/RBF/rbf_kmeans_8x8.npz` | centres, poids, γ, K, classes, taille d'image |
