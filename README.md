@@ -75,7 +75,7 @@ Les images sont converties en RGB, réduites à 64 × 64 puis agrégées à la r
 
 Le modèle calcule un score affine par classe, puis choisit la classe de score maximal. Deux méthodes sont comparées : Rosenblatt (mise à jour itérative) et pseudo-inverse (résolution des équations normales avec garde-fou numérique). Les scores bruts ne sont pas des probabilités.
 
-La configuration est sélectionnée sur validation dans le notebook 04. Le notebook 05 mesure l’accuracy et les rappels par classe sur le test, affiche les matrices de confusion et des exemples corrects/incorrects, puis sauvegarde `modele_lineaire.bin` et `modele_lineaire.npz`. Les résultats finaux après nettoyage sont ceux affichés lors de la nouvelle exécution ; aucun score non mesuré n’est annoncé ici.
+La configuration est sélectionnée sur validation dans le notebook 04. Le notebook 05 mesure l’accuracy et les rappels par classe sur le test, affiche les matrices de confusion et des exemples corrects/incorrects, puis sauvegarde `modele_lineaire.npz`. Les résultats finaux après nettoyage sont ceux affichés lors de la nouvelle exécution ; aucun score non mesuré n’est annoncé ici.
 
 ## Limites et perspectives
 
